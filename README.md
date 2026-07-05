@@ -1,25 +1,32 @@
-# Kanban Project Manager
+# FinAlly — AI Trading Workstation
 
-## Instructions
+A visually stunning AI-powered trading workstation: live-streaming market data, a simulated portfolio, and an LLM chat assistant that can analyze positions and execute trades on your behalf. Looks and feels like a modern Bloomberg terminal with an AI copilot.
 
-This is a skeleton project to be the basis for your Kanban project for Week 1 of the Complete AI Coder Course. See the course resources for more.
+This is the capstone project for an agentic AI coding course, built entirely by coding agents orchestrated through the documentation in [`planning/`](planning/PLAN.md).
 
-You should clone this repo within your projects directory with:
+## Stack
 
-`git clone https://github.com/ed-donner/kanban.git`
+- **Frontend**: Next.js (TypeScript), static export
+- **Backend**: FastAPI (Python), managed with `uv`
+- **Database**: SQLite, bind-mounted for persistence
+- **Real-time data**: Server-Sent Events (SSE)
+- **AI**: LiteLLM → OpenRouter (Cerebras inference), structured outputs
+- **Deployment**: single Docker container, single port (8000)
 
-And then refine the AGENTS.md before using in your Coding Agent of choice.
+## Getting Started
 
-If you don't have git installed, you can [install it here](https://git-scm.com/install/) and you might need to reboot afterwards.
+```bash
+# macOS/Linux
+./scripts/start_mac.sh
 
-## Contributing your AGENTS.md
+# Windows
+./scripts/start_windows.ps1
+```
 
-If you have suggested AGENTS.md changes that have worked well for you, please contribute them to benefit other students! Follow the instructions linked [here](https://edwarddonner.com/pr) to raise a PR to put it in community_contributions. Name your file something like ED_DONNER_AGENTS.md but with your name..
+Then open `http://localhost:8000`. No login required — you start with $10,000 in virtual cash and a default watchlist of 10 tickers.
 
-I can't wait to see your changes.
+Copy `.env.example` to `.env` to enable real LLM chat (`OPENROUTER_API_KEY`) or real market data (`MASSIVE_API_KEY`). Without these, the app runs fully functional with a simulator and mock chat.
 
-## Posting your app
+## Documentation
 
-When you've successfully built a Kanban app, if you'd like to post about it on LinkedIn and tag me, then I'll weigh in to amplify your success and draw more attention to your achievements.
-
-If you see other students doing this, please weigh in yourself to add your support and encouragement. It's so helpful for the community if we support each other.
+Full project specification, architecture, API contracts, and testing strategy live in [`planning/PLAN.md`](planning/PLAN.md).
