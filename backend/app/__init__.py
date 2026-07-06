@@ -1,0 +1,2 @@
+"""FinAlly backend application."""
+
