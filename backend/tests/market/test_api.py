@@ -5,6 +5,7 @@ import json
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+import app.main as main_module
 
 from app.api.health import router as health_router
 from app.api.stream import _merge_latest, price_event_stream
@@ -53,18 +54,46 @@ async def test_event_stream_heartbeat(clock):
     await stream.aclose()
 
 
+@pytest.mark.asyncio
+async def test_event_stream_rejects_invalid_heartbeat(clock):
+    stream = price_event_stream(PriceCache(["AAPL"], 1000, clock), heartbeat_seconds=0)
+    with pytest.raises(ValueError):
+        await anext(stream)
+
+
+@pytest.mark.asyncio
+async def test_lifespan_closes_provider_when_initial_cache_apply_fails(
+    clock, monkeypatch
+):
+    class BrokenProvider:
+        source = "broken"
+
+        def __init__(self):
+            self.closed = 0
+
+        async def get_latest(self, symbols):
+            return batch(observation("IBM", "10.00", clock.now_utc()))
+
+        async def get_daily_bars(self, symbols, trading_date):
+            raise NotImplementedError
+
+        async def aclose(self):
+            self.closed += 1
+
+    provider = BrokenProvider()
+    monkeypatch.setattr(main_module, "build_market_provider", lambda settings: provider)
+    with pytest.raises(ValueError, match="does not support"):
+        async with main_module.lifespan(FastAPI()):
+            pass
+    assert provider.closed == 1
+
+
 def test_merge_latest_coalesces_by_symbol(clock):
     cache = PriceCache(["AAPL", "MSFT"], 1000, clock)
-    first = cache.apply(
-        batch(observation("AAPL", "10.00", clock.now_utc()))
-    )
+    first = cache.apply(batch(observation("AAPL", "10.00", clock.now_utc())))
     clock.advance(0.1)
-    newer_aapl = cache.apply(
-        batch(observation("AAPL", "11.00", clock.now_utc()))
-    )
-    msft = cache.apply(
-        batch(observation("MSFT", "20.00", clock.now_utc()))
-    )
+    newer_aapl = cache.apply(batch(observation("AAPL", "11.00", clock.now_utc())))
+    msft = cache.apply(batch(observation("MSFT", "20.00", clock.now_utc())))
     merged = _merge_latest(first, newer_aapl + msft)
     assert [(item.symbol, float(item.price)) for item in merged] == [
         ("AAPL", 11.0),
@@ -91,4 +120,3 @@ async def test_health_reports_market_readiness(clock):
             "market_data": "ready",
             "llm": "mock",
         }
-

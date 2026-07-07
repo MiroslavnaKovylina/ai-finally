@@ -37,6 +37,7 @@ class MarketDataService:
         self._interval = poll_interval_ms / 1000
         self._jitter = jitter
         self._task: asyncio.Task[None] | None = None
+        self._lifecycle_lock = asyncio.Lock()
         self._consecutive_failures = 0
         self._retry_after_hint: float | None = None
         self._last_error: str | None = None
@@ -51,24 +52,26 @@ class MarketDataService:
         return self._task is not None and not self._task.done()
 
     async def start(self) -> None:
-        if self.running:
-            return
-        if self._closed:
-            raise RuntimeError("service cannot be restarted after stop")
-        await self._poll_once()
-        self._task = asyncio.create_task(self._run(), name="market-data-poll")
+        async with self._lifecycle_lock:
+            if self.running:
+                return
+            if self._closed:
+                raise RuntimeError("service cannot be restarted after stop")
+            await self._poll_once()
+            self._task = asyncio.create_task(self._run(), name="market-data-poll")
 
     async def stop(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-            self._task = None
-        if not self._closed:
-            await self._provider.aclose()
-            self._closed = True
+        async with self._lifecycle_lock:
+            if self._task is not None:
+                self._task.cancel()
+                try:
+                    await self._task
+                except asyncio.CancelledError:
+                    pass
+                self._task = None
+            if not self._closed:
+                await self._provider.aclose()
+                self._closed = True
 
     async def _run(self) -> None:
         while True:
@@ -78,14 +81,15 @@ class MarketDataService:
     def _next_delay(self) -> float:
         if self._consecutive_failures == 0:
             return self._interval
-        delay = min(
+        backoff = min(
             self._interval * BACKOFF_FACTOR**self._consecutive_failures,
             BACKOFF_MAX_SECONDS,
         )
+        spread = backoff * JITTER_FRACTION
+        jittered = float(backoff + self._jitter(-spread, spread))
         if self._retry_after_hint is not None:
-            delay = max(delay, self._retry_after_hint)
-        spread = delay * JITTER_FRACTION
-        return delay + self._jitter(-spread, spread)
+            return max(jittered, self._retry_after_hint)
+        return jittered
 
     async def _poll_once(self) -> None:
         try:
@@ -107,9 +111,7 @@ class MarketDataService:
                     "poll missing symbols: %s", ",".join(sorted(batch.missing))
                 )
 
-    def _note_failure(
-        self, message: str, retry_after: float | None = None
-    ) -> None:
+    def _note_failure(self, message: str, retry_after: float | None = None) -> None:
         self._consecutive_failures += 1
         self._retry_after_hint = retry_after
         self._last_error = message
@@ -118,4 +120,3 @@ class MarketDataService:
             self._consecutive_failures,
             message,
         )
-

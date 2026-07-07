@@ -12,24 +12,20 @@ from .symbols import normalize_symbols
 
 
 def _bar_close_utc(trading_date: date) -> datetime:
-    return datetime.combine(
-        trading_date, time(16), tzinfo=SIMULATION_TZ
-    ).astimezone(UTC)
+    return datetime.combine(trading_date, time(16), tzinfo=SIMULATION_TZ).astimezone(
+        UTC
+    )
 
 
 class SimulatedMarketDataProvider:
     source = "simulator"
 
-    def __init__(
-        self, config: SimulationConfig, clock: Clock | None = None
-    ) -> None:
+    def __init__(self, config: SimulationConfig, clock: Clock | None = None) -> None:
         self._clock = clock or SystemClock()
         self._engine = PriceEngine(config, self._clock.now_utc())
         self._lock = asyncio.Lock()
 
-    async def get_latest(
-        self, symbols: Sequence[str]
-    ) -> BatchResult[PriceObservation]:
+    async def get_latest(self, symbols: Sequence[str]) -> BatchResult[PriceObservation]:
         requested = normalize_symbols(symbols)
         received_at = self._clock.now_utc()
         async with self._lock:
@@ -80,4 +76,3 @@ def _to_daily_bar(bar: EngineBar) -> DailyBar:
         recency=DataRecency.SIMULATED,
         adjusted=True,
     )
-

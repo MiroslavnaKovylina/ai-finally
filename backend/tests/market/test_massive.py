@@ -36,6 +36,7 @@ async def test_latest_uses_one_filtered_request_for_all_symbols(start):
 
     def handler(request):
         requests.append(request)
+        assert request.headers["authorization"] == "Bearer super-secret-key"
         return httpx.Response(
             200,
             json={
@@ -212,3 +213,52 @@ async def test_malformed_responses_are_protocol_errors(start, response):
         await item.get_latest(["AAPL"])
     await item.aclose()
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw_price", ["0.001", "1e999999"])
+async def test_invalid_quantized_prices_are_protocol_errors(start, raw_price):
+    item = provider(
+        lambda request: httpx.Response(
+            200,
+            json={
+                "status": "OK",
+                "tickers": [{"ticker": "AAPL", "lastTrade": {"p": raw_price}}],
+            },
+        ),
+        start,
+    )
+    with pytest.raises(MarketDataProtocolError):
+        await item.get_latest(["AAPL"])
+    await item.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "invalid_fields",
+    [
+        {"v": -1},
+        {"vw": 99},
+        {"h": 5},
+    ],
+)
+async def test_invalid_daily_bar_fields_are_protocol_errors(start, invalid_fields):
+    row = {"T": "AAPL", "o": 10, "h": 12, "l": 9, "c": 11, "v": 1}
+    row.update(invalid_fields)
+    item = provider(
+        lambda request: httpx.Response(200, json={"status": "OK", "results": [row]}),
+        start,
+    )
+    with pytest.raises(MarketDataProtocolError):
+        await item.get_daily_bars(["AAPL"], date(2026, 7, 3))
+    await item.aclose()
+
+
+@pytest.mark.asyncio
+async def test_redirect_is_rejected_as_protocol_error(start):
+    item = provider(
+        lambda request: httpx.Response(302, headers={"Location": "/other"}),
+        start,
+    )
+    with pytest.raises(MarketDataProtocolError):
+        await item.get_latest(["AAPL"])
+    await item.aclose()

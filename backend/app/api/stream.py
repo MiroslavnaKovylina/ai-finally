@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
@@ -37,7 +38,9 @@ def _merge_latest(
 
 async def price_event_stream(
     cache: PriceCache, heartbeat_seconds: float = HEARTBEAT_SECONDS
-):
+) -> AsyncIterator[str]:
+    if heartbeat_seconds <= 0:
+        raise ValueError("heartbeat_seconds must be positive")
     queue = cache.subscribe()
     try:
         yield _sse(
@@ -46,9 +49,7 @@ async def price_event_stream(
         )
         while True:
             try:
-                changed = await asyncio.wait_for(
-                    queue.get(), timeout=heartbeat_seconds
-                )
+                changed = await asyncio.wait_for(queue.get(), timeout=heartbeat_seconds)
             except asyncio.TimeoutError:
                 yield ": heartbeat\n\n"
                 continue
@@ -74,4 +75,3 @@ async def stream_prices(request: Request) -> StreamingResponse:
             "X-Accel-Buffering": "no",
         },
     )
-

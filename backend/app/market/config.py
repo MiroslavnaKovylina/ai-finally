@@ -18,6 +18,17 @@ def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
     return value
 
 
+def _nonnegative_int(env: Mapping[str, str], name: str, default: int) -> int:
+    raw = env.get(name)
+    try:
+        value = default if raw is None or not raw.strip() else int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a non-negative integer") from exc
+    if value < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class MarketDataSettings:
     massive_api_key: str | None = None
@@ -34,10 +45,11 @@ class MarketDataSettings:
             "massive_poll_interval_ms",
             "market_data_interval_ms",
             "market_data_timeout_ms",
-            "simulator_history_days",
         ):
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be positive")
+        if self.simulator_history_days < 0:
+            raise ValueError("simulator_history_days must be non-negative")
         if self.massive_data_recency not in {
             DataRecency.REAL_TIME,
             DataRecency.DELAYED,
@@ -67,18 +79,12 @@ class MarketDataSettings:
         return self.price_stale_after_ms or 2 * self.active_poll_interval_ms
 
     @classmethod
-    def from_env(
-        cls, env: Mapping[str, str] | None = None
-    ) -> "MarketDataSettings":
+    def from_env(cls, env: Mapping[str, str] | None = None) -> "MarketDataSettings":
         source = os.environ if env is None else env
-        interval = _positive_int(
-            source, "MASSIVE_POLL_INTERVAL_MS", 15_000
-        )
-        simulator_interval = _positive_int(
-            source, "MARKET_DATA_INTERVAL_MS", 500
-        )
+        interval = _positive_int(source, "MASSIVE_POLL_INTERVAL_MS", 15_000)
+        simulator_interval = _positive_int(source, "MARKET_DATA_INTERVAL_MS", 500)
         timeout = _positive_int(source, "MARKET_DATA_TIMEOUT_MS", 5_000)
-        history_days = _positive_int(source, "SIMULATOR_HISTORY_DAYS", 30)
+        history_days = _nonnegative_int(source, "SIMULATOR_HISTORY_DAYS", 30)
         stale_raw = source.get("PRICE_STALE_AFTER_MS", "").strip()
         seed_raw = source.get("SIMULATOR_SEED", "").strip()
         recency_raw = source.get("MASSIVE_DATA_RECENCY", "unknown").strip().lower()
@@ -105,4 +111,3 @@ class MarketDataSettings:
             simulator_seed=seed,
             simulator_history_days=history_days,
         )
-

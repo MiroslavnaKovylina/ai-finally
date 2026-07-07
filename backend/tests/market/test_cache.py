@@ -1,4 +1,5 @@
 from decimal import Decimal
+from datetime import timedelta
 
 import pytest
 
@@ -74,13 +75,7 @@ def test_partial_batch_does_not_refresh_missing_entry(clock):
 def test_all_fresh_requires_every_supported_symbol(clock):
     cache = PriceCache(SUPPORTED_SYMBOLS, 1000, clock)
     for index, symbol in enumerate(SUPPORTED_SYMBOLS):
-        cache.apply(
-            batch(
-                observation(
-                    symbol, f"{index + 1}.00", clock.now_utc()
-                )
-            )
-        )
+        cache.apply(batch(observation(symbol, f"{index + 1}.00", clock.now_utc())))
     assert cache.all_fresh()
     clock.advance(1.1)
     assert not cache.all_fresh()
@@ -93,3 +88,25 @@ def test_subscribe_and_unsubscribe(clock):
     cache.unsubscribe(queue)
     assert cache.subscriber_count == 0
 
+
+def test_cache_rejects_mismatched_observation_key(clock):
+    cache = PriceCache(["AAPL"], 1000, clock)
+    invalid = BatchResult(
+        {"AAPL": observation("MSFT", "10.00", clock.now_utc())},
+        frozenset(),
+    )
+    with pytest.raises(ValueError, match="does not match"):
+        cache.apply(invalid)
+
+
+def test_cache_rejects_future_receipt_time(clock):
+    cache = PriceCache(["AAPL"], 1000, clock)
+    future = clock.now_utc() + timedelta(seconds=1)
+    with pytest.raises(ValueError, match="future"):
+        cache.apply(batch(observation("AAPL", "10.00", future)))
+
+
+@pytest.mark.parametrize("symbols", [[], ["AAPL", "AAPL"]])
+def test_cache_requires_non_empty_unique_symbols(clock, symbols):
+    with pytest.raises(ValueError):
+        PriceCache(symbols, 1000, clock)

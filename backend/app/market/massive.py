@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+import math
 from typing import Any
 
 import httpx
@@ -47,14 +48,32 @@ def epoch_utc(value: int | float | None) -> datetime | None:
         raise MarketDataProtocolError("invalid Massive timestamp") from exc
 
 
-def _decimal(raw: Any, label: str, *, positive: bool = False) -> Decimal:
+def _decimal(
+    raw: Any,
+    label: str,
+    *,
+    positive: bool = False,
+    nonnegative: bool = False,
+) -> Decimal:
     try:
         value = Decimal(str(raw))
     except (InvalidOperation, ValueError) as exc:
         raise MarketDataProtocolError(f"unparseable {label}") from exc
-    if not value.is_finite() or (positive and value <= 0):
+    if (
+        not value.is_finite()
+        or (positive and value <= 0)
+        or (nonnegative and value < 0)
+    ):
         raise MarketDataProtocolError(f"invalid {label}")
     return value
+
+
+def _quantized_decimal(raw: Any, label: str) -> Decimal:
+    value = _decimal(raw, label, positive=True)
+    try:
+        return value.quantize(CENT)
+    except InvalidOperation as exc:
+        raise MarketDataProtocolError(f"invalid {label}") from exc
 
 
 def selected_price(
@@ -68,9 +87,7 @@ def selected_price(
     )
     for container, price_key, time_key, kind in candidates:
         if isinstance(container, dict) and container.get(price_key) is not None:
-            raw_time = (
-                container.get(time_key) if time_key else item.get("updated")
-            )
+            raw_time = container.get(time_key) if time_key else item.get("updated")
             return (
                 _decimal(container[price_key], f"{kind} price", positive=True),
                 epoch_utc(raw_time),
@@ -93,6 +110,8 @@ class MassiveMarketDataProvider:
     ) -> None:
         if not api_key.strip():
             raise ValueError("api_key must be non-empty")
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be finite and positive")
         if recency not in {
             DataRecency.REAL_TIME,
             DataRecency.DELAYED,
@@ -101,19 +120,16 @@ class MassiveMarketDataProvider:
             raise ValueError("invalid Massive snapshot recency")
         self._recency = recency
         self._clock = clock or SystemClock()
-        self._owns_client = client is None
+        self._authorization = f"Bearer {api_key.strip()}"
         self._client = client or httpx.AsyncClient(
             base_url=base_url,
             timeout=httpx.Timeout(timeout_seconds),
             headers={
-                "Authorization": f"Bearer {api_key}",
                 "User-Agent": "FinAlly/1.0",
             },
         )
 
-    async def get_latest(
-        self, symbols: Sequence[str]
-    ) -> BatchResult[PriceObservation]:
+    async def get_latest(self, symbols: Sequence[str]) -> BatchResult[PriceObservation]:
         requested = normalize_symbols(symbols)
         payload = await self._get_json(
             SNAPSHOT_PATH,
@@ -134,15 +150,18 @@ class MassiveMarketDataProvider:
             if chosen is None:
                 continue
             price, as_of, kind = chosen
-            values[symbol] = PriceObservation(
-                symbol,
-                price.quantize(CENT),
-                as_of,
-                received_at,
-                self.source,
-                _KIND_RECENCY_OVERRIDE.get(kind, self._recency),
-                kind,
-            )
+            try:
+                values[symbol] = PriceObservation(
+                    symbol,
+                    _quantized_decimal(price, f"{kind} price"),
+                    as_of,
+                    received_at,
+                    self.source,
+                    _KIND_RECENCY_OVERRIDE.get(kind, self._recency),
+                    kind,
+                )
+            except ValueError as exc:
+                raise MarketDataProtocolError("invalid Massive price") from exc
         return BatchResult(values, frozenset(requested) - values.keys())
 
     async def get_daily_bars(
@@ -164,46 +183,51 @@ class MassiveMarketDataProvider:
             symbol = row.get("T")
             if symbol not in wanted or row.get("c") is None:
                 continue
-            close = _decimal(row["c"], "close", positive=True).quantize(CENT)
+            close = _quantized_decimal(row["c"], "close")
 
             def price(key: str) -> Decimal:
                 if row.get(key) is None:
                     return close
-                return _decimal(row[key], key, positive=True).quantize(CENT)
+                return _quantized_decimal(row[key], key)
 
-            values[symbol] = DailyBar(
-                symbol=symbol,
-                trading_date=trading_date,
-                open=price("o"),
-                high=price("h"),
-                low=price("l"),
-                close=close,
-                volume=(
-                    _decimal(row["v"], "volume")
-                    if row.get("v") is not None
-                    else None
-                ),
-                vwap=(
-                    _decimal(row["vw"], "vwap", positive=True).quantize(CENT)
-                    if row.get("vw") is not None
-                    else None
-                ),
-                as_of=epoch_utc(row.get("t")) or self._clock.now_utc(),
-                source=self.source,
-                recency=DataRecency.END_OF_DAY,
-                adjusted=True,
-            )
+            try:
+                values[symbol] = DailyBar(
+                    symbol=symbol,
+                    trading_date=trading_date,
+                    open=price("o"),
+                    high=price("h"),
+                    low=price("l"),
+                    close=close,
+                    volume=(
+                        _decimal(row["v"], "volume", nonnegative=True)
+                        if row.get("v") is not None
+                        else None
+                    ),
+                    vwap=(
+                        _quantized_decimal(row["vw"], "vwap")
+                        if row.get("vw") is not None
+                        else None
+                    ),
+                    as_of=epoch_utc(row.get("t")) or self._clock.now_utc(),
+                    source=self.source,
+                    recency=DataRecency.END_OF_DAY,
+                    adjusted=True,
+                )
+            except ValueError as exc:
+                raise MarketDataProtocolError("invalid Massive daily bar") from exc
         return BatchResult(values, wanted - values.keys())
 
     async def aclose(self) -> None:
         # An injected client is still the provider's lifecycle dependency.
         await self._client.aclose()
 
-    async def _get_json(
-        self, path: str, params: dict[str, str]
-    ) -> dict[str, Any]:
+    async def _get_json(self, path: str, params: dict[str, str]) -> dict[str, Any]:
         try:
-            response = await self._client.get(path, params=params)
+            response = await self._client.get(
+                path,
+                params=params,
+                headers={"Authorization": self._authorization},
+            )
         except httpx.TimeoutException as exc:
             raise MarketDataTransientError("Massive request timed out") from exc
         except httpx.HTTPError as exc:
@@ -218,8 +242,7 @@ class MassiveMarketDataProvider:
         if not isinstance(payload, dict):
             raise MarketDataProtocolError("Massive response must be an object")
         if payload.get("status") not in {"OK", "DELAYED"}:
-            status = payload.get("status")
-            raise MarketDataProtocolError(f"Massive response status: {status!r}")
+            raise MarketDataProtocolError("Massive response status was not OK")
         return payload
 
     @staticmethod
@@ -238,7 +261,7 @@ class MassiveMarketDataProvider:
             )
         if code >= 500:
             raise MarketDataTransientError(f"Massive server error {code}")
-        if code >= 400:
+        if code >= 300:
             raise MarketDataProtocolError(f"unexpected Massive status {code}")
 
 
@@ -249,4 +272,3 @@ def _parse_retry_after(raw: str | None) -> float | None:
         return max(0, float(raw))
     except ValueError:
         return None
-

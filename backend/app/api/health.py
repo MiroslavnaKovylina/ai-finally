@@ -13,4 +13,3 @@ async def health(request: Request) -> dict[str, str]:
         "market_data": "ready" if cache.all_fresh() else "starting",
         "llm": getattr(request.app.state, "llm_status", "disabled"),
     }
-

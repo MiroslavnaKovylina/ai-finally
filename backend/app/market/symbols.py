@@ -40,4 +40,3 @@ def normalize_symbols(symbols: Sequence[str]) -> tuple[str, ...]:
     if not normalized:
         raise ValueError("at least one symbol is required")
     return tuple(normalized)
-

@@ -43,9 +43,7 @@ class StubProvider:
 
 @pytest.mark.asyncio
 async def test_start_populates_cache_and_stop_is_idempotent(clock):
-    provider = StubProvider(
-        [batch(observation("AAPL", "10.00", clock.now_utc()))]
-    )
+    provider = StubProvider([batch(observation("AAPL", "10.00", clock.now_utc()))])
     cache = PriceCache(["AAPL"], 1000, clock)
     service = MarketDataService(provider, cache, ["AAPL"], 60_000)
     await service.start()
@@ -104,6 +102,28 @@ async def test_rate_limit_hint_is_recorded(clock):
 
 
 @pytest.mark.asyncio
+async def test_retry_after_is_a_hard_floor_despite_negative_jitter(clock):
+    provider = StubProvider([MarketDataRateLimitError("limited", 30)])
+    cache = PriceCache(["AAPL"], 1000, clock)
+    service = MarketDataService(
+        provider, cache, ["AAPL"], 1000, jitter=lambda low, high: low
+    )
+    await service._poll_once()
+    assert service._next_delay() == 30
+
+
+@pytest.mark.asyncio
+async def test_concurrent_start_is_idempotent(clock):
+    provider = StubProvider([batch(observation("AAPL", "10.00", clock.now_utc()))])
+    service = MarketDataService(
+        provider, PriceCache(["AAPL"], 1000, clock), ["AAPL"], 60_000
+    )
+    await asyncio.gather(service.start(), service.start())
+    assert provider.calls == 1
+    await service.stop()
+
+
+@pytest.mark.asyncio
 async def test_poll_loop_never_overlaps_slow_provider(clock):
     class SlowProvider:
         source = "slow"
@@ -136,13 +156,13 @@ async def test_poll_loop_never_overlaps_slow_provider(clock):
     assert provider.max_in_flight == 1
 
 
-def test_factory_selects_provider_from_trimmed_key():
+@pytest.mark.asyncio
+async def test_factory_selects_provider_from_trimmed_key():
     simulator = build_market_provider(
         MarketDataSettings(massive_api_key=" ", simulator_seed=42)
     )
-    massive = build_market_provider(
-        MarketDataSettings(massive_api_key="key")
-    )
+    massive = build_market_provider(MarketDataSettings(massive_api_key="key"))
     assert isinstance(simulator, SimulatedMarketDataProvider)
     assert isinstance(massive, MassiveMarketDataProvider)
-
+    await simulator.aclose()
+    await massive.aclose()

@@ -22,4 +22,3 @@ __all__ = [
     "build_market_provider",
     "normalize_symbols",
 ]
-

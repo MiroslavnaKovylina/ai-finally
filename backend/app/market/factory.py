@@ -34,4 +34,3 @@ def build_market_provider(settings: MarketDataSettings) -> MarketDataProvider:
             history_days=settings.simulator_history_days,
         )
     )
-

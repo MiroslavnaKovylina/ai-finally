@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import statistics
 from datetime import timedelta
 
 import pytest
@@ -12,6 +13,7 @@ from app.market.simulation import (
     EventConfig,
     PriceEngine,
     SimulationConfig,
+    SymbolConfig,
 )
 from app.market.simulator import SimulatedMarketDataProvider
 from app.market.symbols import SUPPORTED_SYMBOLS
@@ -74,9 +76,7 @@ def test_elapsed_time_is_clamped_to_five_seconds(start):
     long_gap.step(start + timedelta(hours=6))
     five_seconds.step(start + timedelta(seconds=5))
     long_prices = [item.price for item in long_gap.snapshot(SUPPORTED_SYMBOLS)]
-    short_prices = [
-        item.price for item in five_seconds.snapshot(SUPPORTED_SYMBOLS)
-    ]
+    short_prices = [item.price for item in five_seconds.snapshot(SUPPORTED_SYMBOLS)]
     assert long_prices == short_prices
 
 
@@ -84,6 +84,73 @@ def test_engine_rejects_backward_time(start):
     engine = PriceEngine(config(), start)
     with pytest.raises(ValueError):
         engine.step(start - timedelta(seconds=1))
+
+
+@pytest.mark.parametrize(
+    ("drift", "volatility"),
+    [
+        (math.nan, 0.2),
+        (0.1, math.inf),
+    ],
+)
+def test_symbol_configuration_rejects_non_finite_values(drift, volatility):
+    with pytest.raises(ValueError):
+        SymbolConfig(100, drift, volatility, "test")
+
+
+def test_event_configuration_rejects_non_finite_values():
+    with pytest.raises(ValueError):
+        EventConfig(events_per_second=math.nan)
+
+
+def test_event_jump_respects_magnitude_and_cooldown(start):
+    cfg = SimulationConfig(
+        {"AAPL": SymbolConfig(100, 0, 0, "test")},
+        EventConfig(
+            events_per_second=1e9,
+            min_jump=0.03,
+            max_jump=0.03,
+            cooldown_seconds=10,
+        ),
+        seed=3,
+        history_days=0,
+    )
+    engine = PriceEngine(cfg, start)
+    engine.step(start + timedelta(seconds=1))
+    first = engine.snapshot(["AAPL"])[0].price
+    assert abs(math.log(first / 100)) == pytest.approx(0.03)
+    engine.step(start + timedelta(seconds=2))
+    assert engine.snapshot(["AAPL"])[0].price == first
+
+
+def test_history_generation_does_not_change_live_path(start):
+    with_history = PriceEngine(config(history_days=30), start)
+    without_history = PriceEngine(config(history_days=0), start)
+    now = start
+    for _ in range(20):
+        now += timedelta(milliseconds=500)
+        with_history.step(now)
+        without_history.step(now)
+    assert with_history.snapshot(SUPPORTED_SYMBOLS) == without_history.snapshot(
+        SUPPORTED_SYMBOLS
+    )
+
+
+def test_market_and_sector_correlations_are_positive(start):
+    engine = PriceEngine(config(seed=123), start)
+    returns = {symbol: [] for symbol in SUPPORTED_SYMBOLS}
+    previous = {item.symbol: item.price for item in engine.snapshot(SUPPORTED_SYMBOLS)}
+    now = start
+    for _ in range(5000):
+        now += timedelta(seconds=5)
+        engine.step(now)
+        for item in engine.snapshot(SUPPORTED_SYMBOLS):
+            returns[item.symbol].append(math.log(item.price / previous[item.symbol]))
+            previous[item.symbol] = item.price
+    same_sector = statistics.correlation(returns["AAPL"], returns["MSFT"])
+    cross_sector = statistics.correlation(returns["AAPL"], returns["TSLA"])
+    assert cross_sector > 0
+    assert same_sector > cross_sector
 
 
 def test_synthetic_history_has_valid_ohlc_and_excludes_current_date(start):
@@ -97,6 +164,15 @@ def test_synthetic_history_has_valid_ohlc_and_excludes_current_date(start):
         assert bar.low <= min(bar.open, bar.close)
         assert bar.high >= max(bar.open, bar.close)
         assert bar.low <= bar.vwap <= bar.high
+
+
+def test_date_rollover_archives_completed_live_bar(start):
+    engine = PriceEngine(config(history_days=0), start)
+    next_day = start + timedelta(days=1)
+    engine.step(next_day)
+    completed_date = start.astimezone().date()
+    bars = engine.daily_bars(["AAPL"], completed_date)
+    assert bars["AAPL"].trading_date == completed_date
 
 
 @pytest.mark.asyncio
@@ -116,9 +192,6 @@ async def test_simulator_provider_contract_and_rounding(start):
 @pytest.mark.asyncio
 async def test_simulator_exact_date_miss_is_explicit(start):
     provider = SimulatedMarketDataProvider(config(), ManualClock(start))
-    result = await provider.get_daily_bars(
-        ["AAPL"], start.astimezone().date()
-    )
+    result = await provider.get_daily_bars(["AAPL"], start.astimezone().date())
     assert result.values == {}
     assert result.missing == {"AAPL"}
-

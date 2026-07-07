@@ -5,6 +5,7 @@ import math
 import random
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from types import MappingProxyType
 from typing import Mapping, Sequence
 from zoneinfo import ZoneInfo
 
@@ -31,6 +32,18 @@ class SymbolConfig:
     base_daily_volume: float = 40_000_000.0
 
     def __post_init__(self) -> None:
+        numeric = (
+            self.seed_price,
+            self.drift,
+            self.volatility,
+            self.market_loading,
+            self.sector_loading,
+            self.base_daily_volume,
+        )
+        if not all(math.isfinite(value) for value in numeric):
+            raise ValueError("symbol configuration values must be finite")
+        if not self.sector:
+            raise ValueError("sector must be non-empty")
         if self.market_loading**2 + self.sector_loading**2 > 1:
             raise ValueError("market_loading² + sector_loading² must be <= 1")
         if self.seed_price <= 0 or self.volatility < 0:
@@ -47,6 +60,16 @@ class EventConfig:
     cooldown_seconds: float = 120
 
     def __post_init__(self) -> None:
+        if not all(
+            math.isfinite(value)
+            for value in (
+                self.events_per_second,
+                self.min_jump,
+                self.max_jump,
+                self.cooldown_seconds,
+            )
+        ):
+            raise ValueError("event configuration values must be finite")
         if (
             self.events_per_second < 0
             or self.min_jump < 0
@@ -68,6 +91,9 @@ class SimulationConfig:
             raise ValueError("at least one symbol is required")
         if self.history_days < 0:
             raise ValueError("history_days cannot be negative")
+        if any(not symbol for symbol in self.symbols):
+            raise ValueError("symbols must be non-empty")
+        object.__setattr__(self, "symbols", MappingProxyType(dict(self.symbols)))
 
 
 DEFAULT_SYMBOL_CONFIGS: Mapping[str, SymbolConfig] = {
@@ -144,21 +170,14 @@ class _SyntheticHistory:
             for _ in range(self._config.history_days):
                 day -= timedelta(days=1)
                 log_return = (
-                    (cfg.drift - 0.5 * cfg.volatility**2) * daily_dt
-                    + cfg.volatility * math.sqrt(daily_dt) * rng.gauss(0, 1)
-                )
+                    cfg.drift - 0.5 * cfg.volatility**2
+                ) * daily_dt + cfg.volatility * math.sqrt(daily_dt) * rng.gauss(0, 1)
                 open_ = close / math.exp(log_return)
-                spread = (
-                    abs(rng.gauss(0, 0.5))
-                    * cfg.volatility
-                    * math.sqrt(daily_dt)
-                )
+                spread = abs(rng.gauss(0, 0.5)) * cfg.volatility * math.sqrt(daily_dt)
                 high = max(open_, close) * (1 + spread)
                 low = min(open_, close) * max(1 - spread, 0.01)
                 volume = cfg.base_daily_volume * math.exp(rng.gauss(0, 0.3))
-                vwap = min(
-                    max((open_ + high + low + close) / 4, low), high
-                )
+                vwap = min(max((open_ + high + low + close) / 4, low), high)
                 bars[day] = EngineBar(
                     symbol,
                     day,
@@ -180,12 +199,9 @@ class PriceEngine:
         self._config = config
         self._rng = random.Random(config.seed)
         self._symbols = tuple(sorted(config.symbols))
-        self._sectors = tuple(
-            sorted({item.sector for item in config.symbols.values()})
-        )
+        self._sectors = tuple(sorted({item.sector for item in config.symbols.values()}))
         self._prices = {
-            symbol: float(config.symbols[symbol].seed_price)
-            for symbol in self._symbols
+            symbol: float(config.symbols[symbol].seed_price) for symbol in self._symbols
         }
         self._as_of = start_time
         self._last_step = start_time
@@ -209,16 +225,13 @@ class PriceEngine:
             return
         dt = elapsed / TRADING_SECONDS_PER_YEAR
         market_z = self._rng.gauss(0, 1)
-        sector_z = {
-            name: self._rng.gauss(0, 1) for name in self._sectors
-        }
+        sector_z = {name: self._rng.gauss(0, 1) for name in self._sectors}
         event = self._maybe_event(elapsed)
         next_prices: dict[str, float] = {}
+        tick_volumes: dict[str, float] = {}
         for symbol in self._symbols:
             cfg = self._config.symbols[symbol]
-            residual = math.sqrt(
-                1 - cfg.market_loading**2 - cfg.sector_loading**2
-            )
+            residual = math.sqrt(1 - cfg.market_loading**2 - cfg.sector_loading**2)
             correlated_z = (
                 cfg.market_loading * market_z
                 + cfg.sector_loading * sector_z[cfg.sector]
@@ -234,19 +247,16 @@ class PriceEngine:
                 self._prices[symbol] * math.exp(log_return),
                 EMERGENCY_PRICE_FLOOR,
             )
+            tick_volumes[symbol] = self._tick_volume(symbol, elapsed)
         self._validate(next_prices)
-        self._commit(next_prices, now, elapsed, event)
+        self._commit(next_prices, tick_volumes, now, elapsed, event)
 
     def _maybe_event(self, elapsed: float) -> _ActiveEvent | None:
         cfg = self._config.events
         probability = 1 - math.exp(-cfg.events_per_second * elapsed)
         if self._rng.random() >= probability:
             return None
-        eligible = [
-            symbol
-            for symbol in self._symbols
-            if self._cooldowns[symbol] <= 0
-        ]
+        eligible = [symbol for symbol in self._symbols if self._cooldowns[symbol] <= 0]
         if not eligible:
             return None
         symbol = self._rng.choice(eligible)
@@ -257,6 +267,7 @@ class PriceEngine:
     def _commit(
         self,
         prices: dict[str, float],
+        tick_volumes: dict[str, float],
         now: datetime,
         elapsed: float,
         event: _ActiveEvent | None,
@@ -264,13 +275,9 @@ class PriceEngine:
         self._prices = prices
         self._as_of = now
         for symbol in self._symbols:
-            self._cooldowns[symbol] = max(
-                0, self._cooldowns[symbol] - elapsed
-            )
+            self._cooldowns[symbol] = max(0, self._cooldowns[symbol] - elapsed)
         if event:
-            self._cooldowns[event.symbol] = (
-                self._config.events.cooldown_seconds
-            )
+            self._cooldowns[event.symbol] = self._config.events.cooldown_seconds
         today = _trading_date(now)
         for symbol in self._symbols:
             bar = self._bars[symbol]
@@ -284,7 +291,7 @@ class PriceEngine:
             bar.high = max(bar.high, price)
             bar.low = min(bar.low, price)
             bar.close = price
-            bar.volume += self._tick_volume(symbol, elapsed)
+            bar.volume += tick_volumes[symbol]
 
     def _tick_volume(self, symbol: str, elapsed: float) -> float:
         cfg = self._config.symbols[symbol]
@@ -326,9 +333,5 @@ class PriceEngine:
         return {
             symbol: bar
             for symbol in symbols
-            if (
-                bar := self._archived.get(symbol, {}).get(trading_date)
-            )
-            is not None
+            if (bar := self._archived.get(symbol, {}).get(trading_date)) is not None
         }
-

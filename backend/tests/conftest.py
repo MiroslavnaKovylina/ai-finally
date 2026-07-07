@@ -38,7 +38,4 @@ def observation(
 
 
 def batch(*items: PriceObservation, missing=()) -> BatchResult[PriceObservation]:
-    return BatchResult(
-        {item.symbol: item for item in items}, frozenset(missing)
-    )
-
+    return BatchResult({item.symbol: item for item in items}, frozenset(missing))

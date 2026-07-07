@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal
 
 import pytest
@@ -27,6 +27,15 @@ def test_unsupported_symbol_is_a_domain_error():
 def test_batch_cannot_mark_symbol_present_and_missing():
     with pytest.raises(ValueError):
         BatchResult({"AAPL": object()}, frozenset({"AAPL"}))
+
+
+def test_batch_result_defensively_freezes_input_mapping():
+    source = {"AAPL": object()}
+    result = BatchResult(source, frozenset())
+    source["MSFT"] = object()
+    assert tuple(result.values) == ("AAPL",)
+    with pytest.raises(TypeError):
+        result.values["MSFT"] = object()
 
 
 def test_price_observation_requires_positive_price_and_utc(start):
@@ -80,6 +89,11 @@ def test_settings_parse_environment():
     assert settings.stale_after_ms == 25_000
 
 
+def test_zero_history_days_is_valid():
+    settings = MarketDataSettings.from_env({"SIMULATOR_HISTORY_DAYS": "0"})
+    assert settings.simulator_history_days == 0
+
+
 @pytest.mark.parametrize(
     "env",
     [
@@ -96,4 +110,3 @@ def test_invalid_settings_fail_fast(env):
 def test_default_massive_budget_is_four_requests_per_minute():
     settings = MarketDataSettings(massive_api_key="key")
     assert 60_000 / settings.active_poll_interval_ms == 4
-

@@ -42,6 +42,8 @@ class PriceCache:
     def __init__(
         self, symbols: Sequence[str], stale_after_ms: int, clock: Clock
     ) -> None:
+        if not symbols or len(set(symbols)) != len(symbols):
+            raise ValueError("cache symbols must be non-empty and unique")
         if stale_after_ms <= 0:
             raise ValueError("stale_after_ms must be positive")
         self._symbols = tuple(symbols)
@@ -56,9 +58,14 @@ class PriceCache:
 
     def apply(self, batch: BatchResult[PriceObservation]) -> list[CachedPrice]:
         changed: list[CachedPrice] = []
+        unknown = (set(batch.values) | set(batch.missing)) - set(self._symbols)
+        if unknown:
+            raise ValueError(f"cache does not support {sorted(unknown)!r}")
         for symbol, observation in batch.values.items():
-            if symbol not in self._symbols:
-                raise ValueError(f"cache does not support {symbol}")
+            if observation.symbol != symbol:
+                raise ValueError("batch key does not match observation symbol")
+            if observation.received_at > self._clock.now_utc():
+                raise ValueError("observation receipt time cannot be in the future")
             existing = self._entries.get(symbol)
             did_change = existing is None or existing.price != observation.price
             entry = CachedPrice(
@@ -89,9 +96,7 @@ class PriceCache:
 
     def snapshot(self) -> list[CachedPrice]:
         return [
-            self._entries[symbol]
-            for symbol in self._symbols
-            if symbol in self._entries
+            self._entries[symbol] for symbol in self._symbols if symbol in self._entries
         ]
 
     def status(self, symbol: str) -> PriceStatus:
@@ -117,4 +122,3 @@ class PriceCache:
 
     def unsubscribe(self, queue: asyncio.Queue[list[CachedPrice]]) -> None:
         self._listeners.discard(queue)
-

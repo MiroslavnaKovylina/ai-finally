@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -15,7 +16,7 @@ from .market.symbols import SUPPORTED_SYMBOLS
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = MarketDataSettings.from_env()
     clock = SystemClock()
     provider = build_market_provider(settings)
@@ -29,8 +30,8 @@ async def lifespan(app: FastAPI):
     app.state.price_cache = cache
     app.state.market_service = service
     app.state.llm_status = "disabled"
-    await service.start()
     try:
+        await service.start()
         yield
     finally:
         await service.stop()
@@ -44,4 +45,3 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
-
