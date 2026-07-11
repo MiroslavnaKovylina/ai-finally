@@ -25,7 +25,9 @@ This is the capstone project for an agentic AI coding course, built entirely by 
 
 Then open `http://localhost:8000`. No login required — you start with $10,000 in virtual cash and a default watchlist of 10 tickers.
 
-Copy `.env.example` to `.env` to enable real LLM chat (`OPENROUTER_API_KEY`) or real market data (`MASSIVE_API_KEY`). Without these, the app runs fully functional with a simulator and mock chat.
+`.env` is optional: the start scripts pass it only when it exists, so the app launches with no configuration. Copy `.env.example` to `.env` to enable real LLM chat (`OPENROUTER_API_KEY`) or real market data (`MASSIVE_API_KEY`).
+
+Without `OPENROUTER_API_KEY`, live market data still streams from the simulator and the portfolio works fully, but real AI chat is disabled. The start scripts do not enable mock chat; set `LLM_MOCK=true` in `.env` for deterministic mock chat responses (used by the E2E tests).
 
 ## Documentation
 

@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+/*
+ * FinAlly terminal theme. Dark, data-dense, Bloomberg-inspired.
+ * Numerics use a monospace stack for tabular alignment; UI chrome uses a sans stack.
+ * No network fonts so the static export renders identically offline / in Docker.
+ */
+@theme {
+  --color-bg: #0d1117;
+  --color-panel: #131a24;
+  --color-panel-2: #1a1a2e;
+  --color-border: #263041;
+  --color-border-soft: #1c2430;
+
+  --color-accent: #ecad0a;
+  --color-blue: #209dd7;
+  --color-purple: #753991;
+
+  --color-up: #2ebd85;
+  --color-down: #f6465d;
+
+  --color-text: #e6edf3;
+  --color-muted: #8b949e;
+  --color-faint: #5b6673;
+
+  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial,
+    sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", "Cascadia Mono",
+    Menlo, Consolas, monospace;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* Numeric cells: fixed-width digits keep columns aligned as prices tick. */
+.tabnum {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* Signature: brief background wash on price change, fading over ~500ms. */
+@keyframes flash-up {
+  0% {
+    background-color: color-mix(in srgb, var(--color-up) 42%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+@keyframes flash-down {
+  0% {
+    background-color: color-mix(in srgb, var(--color-down) 42%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+.flash-up {
+  animation: flash-up 0.5s ease-out;
+}
+.flash-down {
+  animation: flash-down 0.5s ease-out;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flash-up,
+  .flash-down {
+    animation: none;
+  }
+}
+
+/* Thin, unobtrusive terminal scrollbars. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 4px;
+}
+
+.panel {
+  background-color: var(--color-panel);
+  border: 1px solid var(--color-border);
+}
+
+.panel-header {
+  font-size: 0.68rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}

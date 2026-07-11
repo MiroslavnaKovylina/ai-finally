@@ -1,0 +1,36 @@
+# Version control and CI
+.git
+.github
+
+# Node / frontend build artifacts
+**/node_modules
+frontend/.next
+frontend/out
+
+# Python caches and virtualenvs
+**/__pycache__
+**/*.py[cod]
+.venv
+**/.venv
+.uv-cache
+**/.mypy_cache
+**/.ruff_cache
+**/.pytest_cache
+**/.coverage
+**/htmlcov
+
+# Runtime database (bind-mounted at run time, never baked into the image)
+db/*.db
+db/*.db-wal
+db/*.db-shm
+
+# Local env and editor files
+.env
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# Docs and planning are not needed in the image
+planning
+test

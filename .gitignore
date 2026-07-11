@@ -232,3 +232,15 @@ Thumbs.db
 # Temporary files
 *.tmp
 *.temp
+
+# FinAlly runtime and build artifacts
+# SQLite database lives in the bind-mounted db/ directory (keep db/.gitkeep).
+db/*.db
+db/*.db-wal
+db/*.db-shm
+# Frontend static export copied into the backend at Docker build time.
+backend/static/
+# Stray SQLite from running the app inside backend/ (app writes to DB_PATH, default root db/).
+backend/db/
+# uv cache
+.uv-cache/

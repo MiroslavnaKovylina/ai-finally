@@ -1,0 +1,17 @@
+# Optional convenience wrapper. The start scripts use `docker run` directly;
+# this file offers `docker compose up` as an alternative for local use.
+services:
+  finally:
+    build: .
+    image: finally
+    container_name: finally
+    ports:
+      - "8000:8000"
+    volumes:
+      # SQLite database persists on the host across restarts.
+      - ./db:/app/db
+    env_file:
+      # `.env` is optional; create it from .env.example to add API keys.
+      - path: .env
+        required: false
+    restart: unless-stopped

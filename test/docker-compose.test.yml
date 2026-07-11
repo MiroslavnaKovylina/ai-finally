@@ -1,0 +1,55 @@
+# E2E test stack for FinAlly.
+#
+#   docker compose -f test/docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from tests
+#
+# Brings up the production app image (built from the repo Dockerfile) with the
+# LLM in deterministic mock mode and an ephemeral in-memory database (tmpfs) so
+# every run starts from the seeded $10,000 baseline. A separate Playwright
+# runner service (browser deps kept out of the prod image) waits for the app to
+# report market data "ready" via its healthcheck, then executes the specs.
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: finally:latest
+    environment:
+      # Deterministic mock chat -> no API keys needed, reproducible actions.
+      LLM_MOCK: "true"
+    tmpfs:
+      # Fresh, ephemeral SQLite each run: no host bind mount, always seeds $10k.
+      - /app/db
+    healthcheck:
+      # Ready only once all ten tickers have a fresh cached price. Python is
+      # already in the image, so no curl/wget dependency is required.
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import json, sys, urllib.request
+          d = json.load(urllib.request.urlopen("http://localhost:8000/api/health"))
+          sys.exit(0 if d.get("market_data") == "ready" else 1)
+      interval: 3s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    expose:
+      - "8000"
+
+  tests:
+    image: mcr.microsoft.com/playwright:v1.55.0-noble
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      BASE_URL: "http://app:8000"
+      CI: "true"
+    working_dir: /work
+    volumes:
+      - .:/work
+      # Anonymous volume shields the container's Linux node_modules from the
+      # host (win32) tree, so `npm ci` installs the correct platform binaries.
+      - /work/node_modules
+    # Install from the committed lockfile, then run the suite against the app.
+    command: sh -c "npm ci && npx playwright test"
