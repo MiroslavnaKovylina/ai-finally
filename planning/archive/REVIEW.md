@@ -1,4 +1,9 @@
-# Change Review
+# Change Review (ARCHIVED — historical)
+
+> **Note:** This review was written against an early change set (commit `46db587`)
+> *before* the application scaffold existed. Its findings — notably that the start
+> scripts, Dockerfile, backend, frontend, and `AGENTS.md` were missing — no longer
+> reflect the repository, which now contains the full stack. Retained for history only.
 
 ## Findings
 

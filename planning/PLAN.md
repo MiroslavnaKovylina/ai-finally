@@ -89,8 +89,15 @@ The user runs a single Docker command (or a provided start script) and opens `ht
 finally/
 ├── frontend/                 # Next.js TypeScript project (static export)
 ├── backend/                  # FastAPI uv project (Python)
-│   ├── db/                   # Schema definitions, seed data, initialization logic
-│   └── static/               # Frontend build output, copied in at Docker build time; served by FastAPI
+│   ├── app/                  # Application package
+│   │   ├── api/              # REST + SSE route handlers
+│   │   ├── db/               # Schema, seed data, connection, and init logic
+│   │   ├── llm/              # LLM client, prompt, orchestrator, mock mode
+│   │   ├── market/           # Market data: simulator, Massive client, cache, service
+│   │   ├── models/           # Pydantic request/response models
+│   │   └── services/         # Trade/portfolio/watchlist business logic
+│   ├── tests/                # pytest suite (mirrors app/ structure)
+│   └── static/               # Frontend build output, copied in at Docker build time; served by FastAPI (not in repo)
 ├── planning/                 # Project-wide documentation for agents
 │   ├── PLAN.md               # This document
 │   └── ...                   # Additional agent reference docs
@@ -113,7 +120,7 @@ finally/
 
 - **`frontend/`** is a self-contained Next.js project. It knows nothing about Python. It talks to the backend via `/api/*` endpoints and `/api/stream/*` SSE endpoints. Internal structure is up to the Frontend Engineer agent.
 - **`backend/`** is a self-contained uv project with its own `pyproject.toml`. It owns all server logic including database initialization, schema, seed data, API routes, SSE streaming, market data, and LLM integration. Internal structure is up to the Backend/Market Data agents.
-- **`backend/db/`** contains schema SQL definitions and seed logic. The backend initializes the database idempotently on startup, stores one explicit schema-version value, and fails clearly if the database is incompatible or corrupt.
+- **`backend/app/db/`** contains schema definitions and seed logic. The backend initializes the database idempotently on startup, stores one explicit schema-version value, and fails clearly if the database is incompatible or corrupt.
 - **`db/`** at the top level is the runtime bind-mount point. The SQLite file (`db/finally.db`) is created here by the backend and persists across container restarts via the Docker bind mount.
 - **`planning/`** contains project-wide documentation, including this plan. All agents reference files here as the shared contract.
 - **`test/`** contains Playwright E2E tests and supporting infrastructure (e.g., `docker-compose.test.yml`). Unit tests live within `frontend/` and `backend/` respectively, following each framework's conventions.
